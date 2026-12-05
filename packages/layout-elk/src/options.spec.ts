@@ -126,24 +126,25 @@ describe('the `elk` section reaches ELK as in v12 develop', () => {
     else expect(inGroup).toBeUndefined();
   });
 
-  // v12 develop's ELK_PRESETS: root placement, group placement, alignment, cycle breaking.
+  // v12 develop's ELK_PRESETS: root placement, group placement, alignment, cycle breaking at the
+  // root and in G. G is laid out with its parent, so model-order cycle breaking stays off it.
   it.each([
-    ['default', 'BRANDES_KOEPF', 'BRANDES_KOEPF', 'BALANCED', 'DEPTH_FIRST'],
-    ['legacy', 'BRANDES_KOEPF', 'BRANDES_KOEPF', 'NONE', 'GREEDY'],
-    ['modelOrder', 'NETWORK_SIMPLEX', 'BRANDES_KOEPF', 'NONE', 'GREEDY_MODEL_ORDER'],
-    ['depthFirst', 'NETWORK_SIMPLEX', 'BRANDES_KOEPF', 'NONE', 'DEPTH_FIRST'],
+    ['default', 'BRANDES_KOEPF', 'BRANDES_KOEPF', 'BALANCED', 'DEPTH_FIRST', 'DEPTH_FIRST'],
+    ['legacy', 'BRANDES_KOEPF', 'BRANDES_KOEPF', 'NONE', 'GREEDY', 'GREEDY'],
+    ['modelOrder', 'NETWORK_SIMPLEX', 'BRANDES_KOEPF', 'NONE', 'GREEDY_MODEL_ORDER', undefined],
+    ['depthFirst', 'NETWORK_SIMPLEX', 'BRANDES_KOEPF', 'NONE', 'DEPTH_FIRST', 'DEPTH_FIRST'],
   ] as const)(
     'elk.preset: %s',
-    async (preset, placement, groupPlacement, alignment, cycleBreaking) => {
+    async (preset, placement, groupPlacement, alignment, cycleBreaking, groupCycleBreaking) => {
       const { root } = await render({ preset });
       const g = group(root).layoutOptions!;
       expect(root.layoutOptions!['elk.layered.layering.strategy']).toBe('NETWORK_SIMPLEX');
       expect(root.layoutOptions!['elk.layered.nodePlacement.strategy']).toBe(placement);
       expect(g['elk.layered.nodePlacement.strategy']).toBe(groupPlacement);
-      for (const o of [root.layoutOptions!, g]) {
+      for (const o of [root.layoutOptions!, g])
         expect(o['elk.layered.nodePlacement.bk.fixedAlignment']).toBe(alignment);
-        expect(o['elk.layered.cycleBreaking.strategy']).toBe(cycleBreaking);
-      }
+      expect(root.layoutOptions!['elk.layered.cycleBreaking.strategy']).toBe(cycleBreaking);
+      expect(g['elk.layered.cycleBreaking.strategy']).toBe(groupCycleBreaking);
     }
   );
 
@@ -162,6 +163,26 @@ describe('the `elk` section reaches ELK as in v12 develop', () => {
       'MODEL_ORDER'
     );
   });
+
+  // mermaid-js/mermaid#8868: GREEDY_MODEL_ORDER (and the modelOrder preset, which names it)
+  // throws the same way once the group holds a cycle.
+  it.each([[{ cycleBreakingStrategy: 'GREEDY_MODEL_ORDER' }], [{ preset: 'modelOrder' }]] as const)(
+    '%o stays off a group ELK lays out with its parent',
+    async (elk) => {
+      const cycle = 'flowchart TB\n  subgraph G\n    a --> b\n    b --> c\n    c --> a\n  end\n';
+      const { root, warnings } = await render(elk, cycle);
+      expect(warnings).toEqual([]);
+      expect(root.layoutOptions?.['elk.layered.cycleBreaking.strategy']).toBe('GREEDY_MODEL_ORDER');
+      expect(group(root).layoutOptions?.['elk.layered.cycleBreaking.strategy']).toBeUndefined();
+      const own = await render(
+        elk,
+        cycle.replace('subgraph G\n', 'subgraph G\n    direction LR\n')
+      );
+      expect(group(own.root).layoutOptions?.['elk.layered.cycleBreaking.strategy']).toBe(
+        'GREEDY_MODEL_ORDER'
+      );
+    }
+  );
 
   it('an explicit key beats the preset for that key only, an explicit NONE included', async () => {
     const { root } = await render({
